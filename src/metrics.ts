@@ -1,10 +1,23 @@
 // Agregados de lectura sobre una cohorte explícita. null siempre significa desconocido.
 import type { Store } from './store.ts';
-import { activityInference, activityMetadata } from './evidence.ts';
+import { activityInference, activityMetadata, evidencePath, readEvidence } from './evidence.ts';
 import { usdToMicro, type CostAttempt } from './attempt-cost.ts';
 import { tokenCount } from './inference-usage.ts';
 import { roleOf } from './profile.ts';
 export const METRICS_LIMIT = 1000;
+/** Tamaño de PR por líneas cambiadas (añadidas + borradas). Los umbrales viven solo aquí: S ≤ 100, M ≤ 300, L ≤ 1000, XL el resto. */
+const PR_SIZES = [['S', 100], ['M', 300], ['L', 1000], ['XL', Infinity]] as const;
+const sizeRank = (key: string | null) => key === null ? PR_SIZES.length : PR_SIZES.findIndex(([n]) => n === key);
+export const prSize = (lines: number) => PR_SIZES.find(([, max]) => lines <= max)![0];
+/** Líneas cambiadas de `diff.patch` del change; null si falta, no se puede leer o quedó truncado (un recuento parcial no es una medida). */
+function diffLines(stateDir: string, changeId: string): number | null {
+  try {
+    const d = readEvidence(stateDir, evidencePath(changeId, 'diff.patch'));
+    return !d || d.truncated ? null : d.text.split('\n').filter(l => /^[+-]/.test(l) && !/^(\+\+\+|---)( |$)/.test(l)).length;
+  } catch { return null; }
+}
+/** Coste total medido de un change (µUSD); null si no hay intentos o alguno no tiene coste completo. */
+export const changeSpendMicro = (store: Store, changeId: string) => summarizeSpending(store.listCostAttempts([changeId])).total.total;
 export type MetricsRange = '7' | '30' | '90' | 'all' | 'custom';
 export function distribution(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b), n = sorted.length;
@@ -192,6 +205,13 @@ export function calculateMetrics(store: Store, stateDir: string, options: { ws?:
     }
   }
 
+  const sizes = new Map<string, string | null>();
+  const sizeOf = (changeId: string | null) => {
+    if (!changeId) return null;
+    if (!sizes.has(changeId)) { const n = diffLines(stateDir, changeId); sizes.set(changeId, n === null ? null : prSize(n)); }
+    return sizes.get(changeId)!;
+  };
+
   // Series temporales por día
   const days: string[] = [];
   if (from !== undefined && to !== undefined) {
@@ -364,6 +384,8 @@ export function calculateMetrics(store: Store, stateDir: string, options: { ws?:
         source: groupSpending(spendAttempts, a => a.originSource, days, 'totalMicroUsd'),
         pr: groupSpending(spendAttempts, a => a.attributed ? a.prUrl ?? 'Sin PR' : null, days, 'totalMicroUsd'),
       },
+      sizes: groupSpending(spendAttempts, a => sizeOf(a.changeId), days, 'totalMicroUsd')
+        .sort((a, b) => sizeRank(a.key) - sizeRank(b.key)),
       models: groupSpending(spendAttempts, a => a.effectiveModel, days, 'inferenceMicroUsd', 'Modelo no registrado'),
       adapters: groupSpending(spendAttempts, a => a.adapter, days, 'totalMicroUsd'),
       top: top20,
