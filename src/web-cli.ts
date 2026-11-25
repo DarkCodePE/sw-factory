@@ -128,11 +128,11 @@ async function readJson(req: Request, max: number): Promise<Record<string, unkno
 }
 
 /** Texto sin metadatos de otros: los viewers no reciben texto libre generado por workers (§4.2). */
-const FREE_TEXT = new Set(['result', 'error', 'reviewComment', 'summary']);
+const FREE_TEXT = new Set(['result', 'error', 'reviewComment', 'summary', 'question', 'text']);
 /** Proyección por ruta: el mensaje de un evento lleva texto libre tras el primer «: » (motivo, comentario, título), que un viewer no recibe. */
 export function viewerRead(path: string, v: unknown): unknown {
   const data = viewerProjection(v);
-  return path === '/events' && Array.isArray(data) ? data.map(e => ({ ...e, message: String(e.message).split(': ')[0] })) : data;
+  return /(^|\/)events$/.test(path) && Array.isArray(data) ? data.map(e => ({ ...e, message: String(e.message).split(': ')[0] })) : data;
 }
 export function viewerProjection(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(viewerProjection);

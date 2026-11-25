@@ -5,6 +5,7 @@ import { runAs, verifyUserKey } from './users.ts';
 import type { Who } from './web-who.ts';
 import type { ApiKeyUsage } from './web-api-keys.ts';
 import { redact } from './evidence.ts';
+import { changeReads } from './web-reads.ts';
 import { ACTIONS, InputError, performAction, retryRevision } from './web-actions.ts';
 
 const HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
@@ -28,6 +29,8 @@ export function route(store: Store, url: URL, path: string): unknown {
     return (ws ? [store.getWorkstream(ws)] : store.listWorkstreams())
       .flatMap(w => store.listChanges(w.id)).filter(c => !status || c.status === status).slice(0, limit).map(redactChange);
   }
+  const extra = changeReads(store, url, path);
+  if (extra !== undefined) return extra;
   const m = /^\/(changes|activities)\/([^/]+)$/.exec(path);
   if (!m) return undefined;
   if (!/^[\w-]+$/.test(m[2]!)) throw new StoreError('invalid_input', 'identificador inválido');
