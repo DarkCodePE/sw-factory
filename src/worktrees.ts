@@ -220,7 +220,7 @@ export async function checkGitReady(repo: string): Promise<GitReadiness> {
     try {
       const flags = factory ? ['-c', 'user.name=fab', '-c', 'user.email=fab@localhost'] : [];
       for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
-        const value = await git(repo, ...flags, '-c', 'user.useConfigOnly=true', 'var', ident);
+        const value = await git(repo, ...flags, 'var', ident);
         // Git acepta «nombre <>»; no lo tratamos como identidad configurada.
         if (!/^.+ <[^<>\s]+> \d+ [+-]\d{4}$/.test(value)) throw new Error('empty identity');
       }

@@ -281,6 +281,7 @@ export async function processActivity(
       implementTarget?.kind === 'ssh';
     const gitProblem = ready.repository ?? ready.remote ?? (factoryIdentity ? ready.factoryIdentity : ready.identity);
     if (gitProblem) {
+      store.setActivityProvenance(a.id, profileDigest, fabSha());
       store.blockActivity(a.id, workerId, gitProblem);
       log(`[${workerId}] ${a.kind} blocked: ${gitProblem}`);
       return;
