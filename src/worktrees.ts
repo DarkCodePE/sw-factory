@@ -66,10 +66,16 @@ async function verifyWorktree(repoPath: string, path: string, branch: string): P
   }
 }
 
+/** Mismo diagnóstico de preparación para la previa y la creación del worktree. */
+function worktreeRepo(repo: string): string {
+  const path = resolve(repo);
+  if (!existsSync(join(path, '.git'))) throw new WorktreeNeedsRepair(`${path} is not a git repository`);
+  return path;
+}
+
 /** Create (or reuse) the worktree for a change. Investigation and implementation share it. */
 export async function ensureWorktree(repo: string, stateDir: string, changeId: string): Promise<{ path: string; branch: string; baseSha: string }> {
-  const repoPath = resolve(repo);
-  if (!existsSync(join(repoPath, '.git'))) throw new WorktreeNeedsRepair(`${repoPath} is not a git repository`);
+  const repoPath = worktreeRepo(repo);
   const branch = branchFor(changeId);
   const path = resolve(stateDir, 'worktrees', changeId.slice(0, 8));
   // Persist intent before Git starts: a crash (even after checkout) must fail closed on reuse.
@@ -201,4 +207,46 @@ export async function removeWorktree(repo: string, stateDir: string, changeId: s
       await git(repoPath, 'branch', '-D', branch);
     }
   }
+}
+
+export interface GitReadiness { repository?: string; identity?: string; factoryIdentity?: string; remote?: string }
+
+/** Solo lectura, sin prompts ni fetch. No devuelve identidades, URLs ni stderr de Git. */
+export async function checkGitReady(repo: string): Promise<GitReadiness> {
+  const result: GitReadiness = {};
+  try { repo = worktreeRepo(repo); }
+  catch (error) { return { repository: (error as Error).message }; }
+  for (const factory of [false, true]) {
+    try {
+      const flags = factory ? ['-c', 'user.name=fab', '-c', 'user.email=fab@localhost'] : [];
+      for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+        const value = await git(repo, ...flags, '-c', 'user.useConfigOnly=true', 'var', ident);
+        // Git acepta «nombre <>»; no lo tratamos como identidad configurada.
+        if (!/^.+ <[^<>\s]+> \d+ [+-]\d{4}$/.test(value)) throw new Error('empty identity');
+      }
+    } catch {
+      result[factory ? 'factoryIdentity' : 'identity'] = 'GIT_IDENTITY_UNUSABLE: no hay identidad Git utilizable; configura user.name y user.email y reintenta el change';
+    }
+  }
+  try {
+    const remotes = (await git(repo, 'remote')).split('\n').filter(Boolean);
+    if (!remotes.length) return result; // Un repo local no necesita acceso de red.
+    let remote = remotes.includes('origin') ? 'origin' : remotes[0]!;
+    // Respeta el remoto de la rama actual si lo tiene; «.» designa el propio repo.
+    try {
+      const branch = await git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+      const upstream = await git(repo, 'config', '--get', `branch.${branch}.remote`);
+      if (upstream === '.' || remotes.includes(upstream)) remote = upstream;
+    } catch { /* Rama sin upstream: origin, o el primer remoto configurado. */ }
+    if (remote !== '.') {
+      const proc = Bun.spawn(['git', ...GIT_SAFE_FLAGS, 'ls-remote', '--', remote, 'HEAD'], {
+        cwd: repo, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+        stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', timeout: 15_000,
+      });
+      if (await proc.exited !== 0) throw new Error('remote unavailable');
+    }
+  } catch {
+    result.remote = 'GIT_REMOTE_UNREACHABLE: no se pudo comprobar el acceso al remoto Git; revisa conexión y permisos y reintenta el change';
+  }
+  return result;
 }
