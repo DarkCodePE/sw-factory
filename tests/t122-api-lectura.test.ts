@@ -91,3 +91,65 @@ test('T122: identificadores inválidos 400 y change inexistente 404', async () =
   expect((await api('/changes/nada/cost')).status).toBe(404);
   expect((await api('/scores')).status).toBe(400);
 });
+
+// H4: «sin ruta de merge» ya pasaba antes del cambio (es un negativo); esta aserción mira la tabla de rutas y no solo las respuestas.
+test('T122: ninguna acción expuesta por la API casa con una ruta de merge o de PR', async () => {
+  const { ACTIONS } = await import('../src/web-actions.ts');
+  for (const [name, a] of Object.entries(ACTIONS)) {
+    if (a.api === false) continue;
+    expect(name).not.toMatch(/merge|pr/i);
+    for (const p of [`/changes/${change}/merge`, `/changes/${change}/pr`, `/changes/${change}/merge/create`]) expect(a.path.test(p)).toBe(false);
+  }
+});
+
+// H5 (m10): un workstream ajeno no entra en `?ws=`.
+test('T122: /questions?ws= filtra por workstream', async () => {
+  const w2 = store.createWorkstream({ slug: 'otra', goal: 'g', repo: '/tmp/otra' });
+  const c2 = store.createChange(w2.id, 'Otro', 'd'), a2 = store.listActivities({ changeId: c2.id })[0]!.id;
+  new AdmissionDb(store).db.query("INSERT INTO adm_questions(id, activity_id, change_id, text, asked_at) VALUES ('q3',?,?,'ajena','2026-01-02T00:00:00Z')").run(a2, c2.id);
+  const ids = async (p: string) => ((await (await api(p)).json() as any).data as any[]).map(q => q.id);
+  expect(await ids('/questions?ws=prueba')).toEqual(['q1']);
+  expect(await ids('/questions?ws=otra')).toEqual(['q3']);
+  expect(await ids('/questions')).toEqual(['q1', 'q3']);
+});
+
+// H5 (m11): los eventos de otro change del mismo workstream no entran.
+test('T122: los eventos de un change no traen los de otro', async () => {
+  const c2 = store.createChange(store.getChange(change).workstreamId, 'Otro', 'd');
+  store.event(store.getChange(change).workstreamId, 'info', 'solo del otro', c2.id);
+  const msgs = async (id: string) => ((await (await api(`/changes/${id}/events`)).json() as any).data as any[]).map(e => e.message);
+  expect(await msgs(change)).not.toContain('solo del otro');
+  expect(await msgs(c2.id)).toContain('solo del otro');
+});
+
+// H5 (m06): el coste de inferencia de un intento remoto lo declara el runner y no se mide: el rol queda «No medido», no con ese importe.
+test('T122: un intento remoto deja el coste del rol en null', async () => {
+  const a = store.getActivity(activity);
+  store.beginCostAttempt(a, { id: 'k4', rate: costRateAt(dir, store.now(), null), remote: true, runner: 'r1', adapter: 'fake', legacyCount: 0, worker: 'code_review' });
+  store.finishCostAttempt('k4', { costUsd: 0.5 }, 1000);
+  const cost = (await (await api(`/changes/${change}/cost`)).json() as any).data;
+  expect(cost.roles.find((r: any) => r.role === 'code_review').inference.total).toBeNull();
+  expect(cost.total.total).toBeNull();
+});
+
+// H5 (m09) y H7: sin la tabla `adm_questions` la lista es vacía, y un `ws` inválido o inexistente falla igual con o sin admisión.
+test('T122: /questions sin tabla de admisión responde [] y valida ws', async () => {
+  store.db.run('DROP TABLE adm_questions');
+  expect((await (await api('/questions')).json() as any).data).toEqual([]);
+  expect((await api('/questions?ws=nada')).status).toBe(404);
+  expect((await api('/questions?ws=a%2Fb')).status).toBe(400);
+  expect((await (await api('/questions?ws=prueba')).json() as any).data).toEqual([]);
+});
+
+// H5 (m18, m19): sin log no hay transcript; con log truncado se avisa de que está incompleto.
+test('T122: transcript sin log o truncado', async () => {
+  const c2 = store.createChange(store.getChange(change).workstreamId, 'Otro', 'd'), a2 = store.listActivities({ changeId: c2.id })[0]!.id;
+  const sin = (await (await api(`/activities/${a2}/transcript`)).json() as any).data;
+  expect(sin).toMatchObject({ available: false, steps: [] });
+  mkdirSync(join(dir, 'runs', c2.id), { recursive: true });
+  const frame = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hola' }] } });
+  writeFileSync(join(dir, 'runs', c2.id, `${a2}.log`), `${frame}\n${'x'.repeat(300_000)}\n`);
+  const cortado = (await (await api(`/activities/${a2}/transcript`)).json() as any).data;
+  expect(cortado).toMatchObject({ available: true, incomplete: true });
+  expect((await (await api(`/activities/${activity}/transcript`)).json() as any).data.incomplete).toBe(false);
+});

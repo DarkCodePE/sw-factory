@@ -59,12 +59,13 @@ export function extraRoute(store: Store, url: URL, path: string): unknown {
 export function changeReads(store: Store, url: URL, path: string): unknown {
   if (path === '/scores') return extraRoute(store, url, path);
   if (path === '/questions') {
+    // `ws` se valida antes de mirar la tabla: el mismo error da la misma respuesta con o sin admisión.
+    const ws = url.searchParams.get('ws') ? store.getWorkstream(need(url, 'ws')).id : null;
     // adm_questions solo existe con admisión: sin la tabla no hay preguntas, y esta ruta no la crea.
     if (!hasTable(store, 'adm_questions')) return [];
-    const ws = url.searchParams.get('ws');
     return store.db.query(`SELECT q.id, q.change_id AS changeId, q.activity_id AS activityId, q.text, q.asked_at AS askedAt FROM adm_questions q
       ${ws ? 'JOIN changes c ON c.id = q.change_id WHERE c.workstream_id = ? AND' : 'WHERE'} q.status = 'open' ORDER BY q.asked_at, q.id`)
-      .all(...(ws ? [store.getWorkstream(need(url, 'ws')).id] : [])).map(r => { const { text, ...q } = r as { text: string }; return { ...q, question: rd(text) }; });
+      .all(...(ws ? [ws] : [])).map(r => { const { text, ...q } = r as { text: string }; return { ...q, question: rd(text) }; });
   }
   const m = /^\/(changes|activities)\/([^/]+)\/(events|transcript|cost)$/.exec(path);
   if (!m || (m[1] === 'activities') !== (m[3] === 'transcript')) return undefined;

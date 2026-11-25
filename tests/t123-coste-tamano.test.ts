@@ -57,3 +57,41 @@ test('T123: la TUI muestra el coste del change seleccionado; sin coste medido di
     expect(out).toContain('coste: No medido'); expect(out).not.toContain('0.00');
   } finally { sin.close(); }
 });
+
+// H5: huecos que dejaban sobrevivir mutaciones (m23, m24, m25, m26, m29, m30).
+const sizesOf = () => Object.fromEntries(calculateMetrics(store, dir).spending.sizes.map(g => [g.name, g.total.measured]));
+function withPatch(title: string, patch: string | 'dir'): void {
+  const id = change(title, null, 0.01);
+  mkdirSync(join(dir, 'runs', id), { recursive: true });
+  if (patch === 'dir') mkdirSync(join(dir, 'runs', id, 'diff.patch'));
+  else writeFileSync(join(dir, 'runs', id, 'diff.patch'), patch);
+}
+
+test('T123: se cuentan líneas borradas y no las cabeceras', () => {
+  withPatch('borra 101', `diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,101 +0,0 @@\n${Array.from({ length: 101 }, (_, i) => `-l${i}`).join('\n')}\n`);
+  expect(sizesOf()).toEqual({ M: 10_000 });
+  // 100 añadidas más las dos cabeceras: si las cabeceras contaran, serían 102 (M).
+  store.db.run('DELETE FROM cost_attempts');
+  rmSync(join(dir, 'runs'), { recursive: true });
+  withPatch('añade 100', diff(100));
+  expect(sizesOf()).toEqual({ S: 10_000 });
+});
+
+test('T123: un diff truncado o ilegible cae en «Sin dato» y no rompe Métricas', () => {
+  withPatch('truncado', diff(2000).replace(/\+l/g, `+${'x'.repeat(200)}`));
+  withPatch('ilegible', 'dir');
+  expect(sizesOf()).toEqual({ 'Sin dato': 20_000 });
+});
+
+test('T123: las filas salen en el orden S, M, L, XL, Sin dato aunque se creen al revés', () => {
+  change('sin diff', null, 0.01); change('xl', 1200, 0.01); change('l', 500, 0.01); change('m', 200, 0.01); change('s', 10, 0.01);
+  expect(calculateMetrics(store, dir).spending.sizes.map(g => g.name)).toEqual(['S', 'M', 'L', 'XL', 'Sin dato']);
+});
+
+test('T123: la TUI no da un coste parcial como total cuando un intento sigue abierto', () => {
+  const id = change('parcial', null, 0.01);
+  store.beginCostAttempt(store.listActivities({ changeId: id })[0]!, { id: 'abierto', rate: costRateAt(dir, store.now(), null), remote: false, runner: null, adapter: 'fake', legacyCount: 0 });
+  const state = newTuiState(); handleKey(store, ws, state, '\r');
+  const out = render(store, ws, state, 100, 20).map(stripAnsi).join('\n');
+  expect(out).toContain('coste: No medido'); expect(out).not.toContain('0.0100');
+});
