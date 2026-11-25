@@ -169,3 +169,19 @@ test('T50-H5: cancelar deja el evento «reject solicitado» con actor web', asyn
   await post(`/changes/${change}/cancel`, { confirm: 'yes' });
   expect(events().some(e => e.message === 'reject solicitado' && e.actor === 'web' && e.change_id === change)).toBe(true);
 });
+
+test('T121: la portada trae la caja con selector solo con sesión de escritura y crea una señal new sin activity', async () => {
+  const activities = () => store.listActivities({ changeId: change }).length;
+  server.stop(true); server = startWeb(dir, 0);
+  expect(await (await req('/')).text()).not.toContain('action="/signals"'); // sin --write: ni caja ni ruta (405)
+  server.stop(true); server = startWeb(dir, 0, { write: true });
+  await login();
+  const home = await html('/');
+  expect(home).toContain('action="/signals" method="post"'); expect(home).toContain('<option value="prueba">');
+  const before = activities();
+  const r = await post('/signals', { workstream: 'prueba', title: '<i>desde la portada</i>', body: '' });
+  expect(r.status).toBe(303);
+  const [s] = store.listSignals('prueba', 'new'); expect(s!.status).toBe('new'); expect(s!.title).toBe('<i>desde la portada</i>');
+  expect(activities()).toBe(before); expect(store.listChanges('prueba').length).toBe(1);
+  expect(await html('/signals')).not.toContain('<i>desde');
+});

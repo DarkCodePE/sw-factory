@@ -33,7 +33,7 @@ import { PUBLIC_PATHS, authorizeRead, serverConfigPage, serverWebhooksPage, stru
 import { attemptSection } from './web-attempts.ts';
 import { changeTurnSections, notesSection, turnEvidenceRoute } from './web-turns.ts';
 import { activityLogSection, transcriptSection } from './web-transcript.ts';
-import { signalsView } from './web-signals.ts';
+import { signalForm, signalsView } from './web-signals.ts';
 import { AUTOMATION_EDIT_ROUTE, AUTOMATION_EDITOR_JS, AUTOMATION_EDITOR_STYLE, automationEditor, automationsView } from './web-automations.ts';
 import { workstreamsBody, wizardPage } from './web-ws.ts';
 import { changeStages } from './flow.ts';
@@ -107,7 +107,7 @@ function page(store: Store, stateDir: string, url: URL, csrf?: string): { title:
     for (const a of inbox) { const status = a.reviewStatus === 'awaiting' ? 'awaiting' : a.status; counts.set(status, (counts.get(status) ?? 0) + 1); }
     const slugs = new Map(store.listWorkstreams().map(w => [w.id, w.slug]));
     const items = inbox.map(a => ({ a, title: store.getChange(a.changeId).title, progress: progressOf(store.listActivities({ changeId: a.changeId })), slug: slugs.get(a.workstreamId) ?? '' }));
-    return { title: 'Bandeja', body: `<p class="intro">Lo que necesita tu atención en la fábrica.</p><div class="counts">${counts.size ? [...counts].map(([s,n]) => `<span>${badge(s)} <strong>${n}</strong></span>`).join('') : '<span>0 pendientes de atención</span>'}</div>${inboxView(ui, items, url.searchParams.get('q') ?? '')}<p>Para decidir, abre el detalle de la activity; la escritura requiere fab web --write y el enlace de acceso de la terminal.</p>` };
+    return { title: 'Bandeja', body: `<p class="intro">Lo que necesita tu atención en la fábrica.</p>${csrf ? signalForm(store.listWorkstreams(), escape, csrf) : ''}<div class="counts">${counts.size ? [...counts].map(([s,n]) => `<span>${badge(s)} <strong>${n}</strong></span>`).join('') : '<span>0 pendientes de atención</span>'}</div>${inboxView(ui, items, url.searchParams.get('q') ?? '')}<p>Para decidir, abre el detalle de la activity; la escritura requiere fab web --write y el enlace de acceso de la terminal.</p>` };
   }
   if (url.pathname === '/signals') return signalsView(store, escape, csrf);
   if (url.pathname === '/automations') return automationsView(store, escape, csrf, ws);
