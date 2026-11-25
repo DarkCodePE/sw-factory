@@ -157,7 +157,8 @@ test('sondeo conserva borradores incluso tras perder el foco', async () => {
   input({ target: { closest: () => form } });
   // El foco ya está fuera del campo; el borrador debe sobrevivir a los siguientes sondeos.
   await poll(); await poll();
-  expect(fetches).toBe(1); expect(replacements).toBe(1);
+  // H1: con un formulario sucio el sondeo sigue pidiendo (menú, avisos) pero no reemplaza <main>.
+  expect(fetches).toBe(3); expect(replacements).toBe(1);
 });
 
 test('CSRF ausente, cookie duplicada y Unicode inválido se rechazan sin excepción', async () => {

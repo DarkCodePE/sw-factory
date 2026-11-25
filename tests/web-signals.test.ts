@@ -185,3 +185,13 @@ test('T121: la portada trae la caja con selector solo con sesión de escritura y
   expect(activities()).toBe(before); expect(store.listChanges('prueba').length).toBe(1);
   expect(await html('/signals')).not.toContain('<i>desde');
 });
+
+test('H7: sin workstreams la portada con sesión de escritura avisa en vez de pintar un formulario vacío', async () => {
+  const empty = mkdtempSync('/tmp/fab-web-signals-vacio-');
+  const s = new Store(join(empty, 'fabrica.db')); s.close();
+  server.stop(true); server = startWeb(empty, 0, { write: true });
+  cookie = (await fetch(server.loginUrl!, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0]!;
+  const home = await html('/');
+  expect(home).toContain('No hay workstreams'); expect(home).not.toContain('action="/signals"');
+  server.stop(true); rmSync(empty, { recursive: true, force: true });
+});

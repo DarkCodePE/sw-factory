@@ -62,7 +62,7 @@ const money = (cost: number | null) => cost === null ? 'No medido' : `${cost.toF
 const empty = (text: string) => `<p class="empty">${escape(text)}</p>`;
 const ui: Ui = { escape, badge, labels };
 const TIMELINE_LIMIT = 200;
-const POLL = `document.addEventListener('input',e=>{const f=e.target.closest('form[method=post]');if(f)f.setAttribute('data-dirty','');});setInterval(async()=>{if(document.querySelector('form[data-dirty]'))return;try{const r=await fetch(location.href,{cache:'no-store'});if(!r.ok)return;const doc=new DOMParser().parseFromString(await r.text(),'text/html');window.fabNotify?.(doc);const oc=document.querySelector('nav a[href="/"]'),nc=doc.querySelector('nav a[href="/"]');if(oc&&nc&&oc.innerHTML!==nc.innerHTML)oc.innerHTML=nc.innerHTML;if(document.querySelector('form[data-dirty]')||document.hidden||document.activeElement?.matches('input:not([data-sel]),select,textarea')||window.getSelection()?.toString()||document.querySelector('details[open]'))return;const old=document.querySelector('main'),next=doc.querySelector('main');if(next)window.fabPrepare?.(next);if(old&&next&&old.innerHTML!==next.innerHTML){old.replaceWith(next);}}catch{}},2000);`;
+const POLL = `document.addEventListener('input',e=>{const f=e.target.closest('form[method=post]');if(f)f.setAttribute('data-dirty','');});setInterval(async()=>{try{const r=await fetch(location.href,{cache:'no-store'});if(!r.ok)return;const doc=new DOMParser().parseFromString(await r.text(),'text/html');window.fabNotify?.(doc);const oc=document.querySelector('nav a[href="/"]'),nc=doc.querySelector('nav a[href="/"]');if(oc&&nc&&oc.innerHTML!==nc.innerHTML)oc.innerHTML=nc.innerHTML;if(document.querySelector('form[data-dirty]')||document.hidden||document.activeElement?.matches('input:not([data-sel]),select,textarea')||window.getSelection()?.toString()||document.querySelector('details[open]'))return;const old=document.querySelector('main'),next=doc.querySelector('main');if(next)window.fabPrepare?.(next);if(old&&next&&old.innerHTML!==next.innerHTML){old.replaceWith(next);}}catch{}},2000);`;
 const READ_ASSETS = new Map([
   ['/automation-editor.js', { body: AUTOMATION_EDITOR_JS, type: 'text/javascript; charset=utf-8' }],
   ['/metrics.css', { body: METRICS_STYLE, type: 'text/css; charset=utf-8' }],
@@ -106,7 +106,9 @@ function page(store: Store, stateDir: string, url: URL, csrf?: string): { title:
     const counts = new Map<string, number>();
     for (const a of inbox) { const status = a.reviewStatus === 'awaiting' ? 'awaiting' : a.status; counts.set(status, (counts.get(status) ?? 0) + 1); }
     const slugs = new Map(store.listWorkstreams().map(w => [w.id, w.slug]));
-    const items = inbox.map(a => ({ a, title: store.getChange(a.changeId).title, progress: progressOf(store.listActivities({ changeId: a.changeId })), slug: slugs.get(a.workstreamId) ?? '' }));
+    const byChange = new Map<string, { title: string; progress: string }>();
+    for (const a of inbox) if (!byChange.has(a.changeId)) byChange.set(a.changeId, { title: store.getChange(a.changeId).title, progress: progressOf(store.listActivities({ changeId: a.changeId })) });
+    const items = inbox.map(a => ({ a, ...byChange.get(a.changeId)!, slug: slugs.get(a.workstreamId) ?? '' }));
     return { title: 'Bandeja', body: `<p class="intro">Lo que necesita tu atención en la fábrica.</p>${csrf ? signalForm(store.listWorkstreams(), escape, csrf) : ''}<div class="counts">${counts.size ? [...counts].map(([s,n]) => `<span>${badge(s)} <strong>${n}</strong></span>`).join('') : '<span>0 pendientes de atención</span>'}</div>${inboxView(ui, items, url.searchParams.get('q') ?? '')}<p>Para decidir, abre el detalle de la activity; la escritura requiere fab web --write y el enlace de acceso de la terminal.</p>` };
   }
   if (url.pathname === '/signals') return signalsView(store, escape, csrf);
