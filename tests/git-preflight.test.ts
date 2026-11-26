@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.ts';
@@ -119,17 +119,16 @@ test.each(['confine', 'canal', 'local confinado', 'ssh'])('H9: selecciona la ide
   expect(changeCost(store, dir, change.id)).toBe(0);
 });
 
-test('remoto inaccesible bloquea sin lanzar el agente ni exponer su URL', async () => {
+test('H3: remoto inaccesible avisa y permite trabajar sin exponer su URL', async () => {
   git('remote', 'add', 'origin', join(dir, 'remote-inexistente'));
   const { ws, change } = setup();
   const logs: string[] = [];
   await runPool(store, { workstream: ws.id, stateDir: dir, untilIdle: true, log: s => logs.push(s) });
-  expect(store.getChange(change.id).status).toBe('blocked');
-  const [a] = store.listActivities({ changeId: change.id });
-  expect(a!.error).toContain('GIT_REMOTE_UNREACHABLE');
-  expect(a!.error).not.toContain(dir);
-  expect(logs.some(s => s.includes(' -> fake in '))).toBe(false);
-  expect(changeCost(store, dir, change.id)).toBe(0);
+  expect(store.getChange(change.id).status).toBe('implemented');
+  const warnings = store.listEvents(ws.id, 100, change.id).filter(e => e.severity === 'warning' && String(e.message).includes('GIT_REMOTE_UNREACHABLE'));
+  expect(warnings.length).toBeGreaterThan(0);
+  expect(warnings.every(e => !String(e.message).includes(dir))).toBe(true);
+  expect(logs.some(s => s.includes(' -> fake in '))).toBe(true);
 });
 
 test('repo local sin remoto sigue funcionando', async () => {
@@ -167,14 +166,14 @@ test('la identidad de fab permite investigar cuando el rol de implementación us
   expect(store.listActivities({ changeId: change.id }).map(a => a.status)).toEqual(['completed']);
 });
 
-test('prevalece el remoto del upstream sobre origin y la comprobación no escribe refs', async () => {
+test('H7: comprueba origin aunque el upstream sea accesible y no escribe refs', async () => {
   const remote = join(dir, 'upstream.git');
   expect(Bun.spawnSync(['git', 'clone', '-q', '--bare', repo, remote]).exitCode).toBe(0);
   git('remote', 'add', 'origin', join(dir, 'no-existe'));
   git('remote', 'add', 'upstream', remote);
   git('config', 'branch.main.remote', 'upstream');
   const before = git('show-ref');
-  expect(await checkGitReady(repo)).toEqual({});
+  expect((await checkGitReady(repo)).remote).toContain('GIT_REMOTE_UNREACHABLE');
   expect(git('show-ref')).toBe(before);
 });
 
@@ -189,4 +188,117 @@ test('una parada durante la previa no reclama ni lanza trabajo al terminar Git',
   expect(claims).toBe(0);
   expect(store.getChange(change.id).status).toBe('pending');
   expect(store.listActivities({ changeId: change.id }).map(a => a.status)).toEqual(['pending']);
+});
+
+
+test('H4: un pool sin trabajo no consulta el remoto', async () => {
+  const remote = join(dir, 'remote.git');
+  expect(Bun.spawnSync(['git', 'clone', '-q', '--bare', repo, remote]).exitCode).toBe(0);
+  const count = join(dir, 'count'), upload = join(dir, 'upload-pack');
+  writeFileSync(upload, `#!/bin/sh\nprintf probe >> '${count}'\nexec git-upload-pack "$@"\n`, { mode: 0o700 });
+  git('remote', 'add', 'origin', remote); git('config', 'remote.origin.uploadpack', upload);
+  const ws = store.createWorkstream({ slug: 'empty', repo, goal: 'g', agent: 'fake' });
+  store.setWorkstreamState(ws.id, 'active');
+  for (let i = 0; i < 3; i++) await runPool(store, { workstream: ws.id, stateDir: dir, untilIdle: true, log: () => {} });
+  expect(existsSync(count)).toBe(false);
+});
+
+test('H1: corregir identidad y reintentar recupera el mismo pool', async () => {
+  git('config', 'user.email', '');
+  const { ws, change } = setup();
+  let retried = false;
+  const block = store.blockActivity.bind(store);
+  store.blockActivity = (...args) => {
+    const result = block(...args);
+    if (!retried) {
+      retried = true;
+      git('config', 'user.email', 'fixture@local');
+      store.retryChange(change.id);
+    }
+    return result;
+  };
+  await runPool(store, { workstream: ws.id, stateDir: dir, untilIdle: true, log: () => {} });
+  expect(retried).toBe(true);
+  expect(store.getChange(change.id).status).toBe('implemented');
+});
+
+// Espera un hecho observable; el límite solo evita que un fixture roto cuelgue la suite.
+function written(path: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { watcher.close(); reject(new Error('fixture no arrancó')); }, 5000);
+    const watcher = watch(dir, () => {
+      if (existsSync(path) && readFileSync(path, 'utf8').trim()) { clearTimeout(timer); watcher.close(); resolve(); }
+    });
+  });
+}
+
+test('H5: SIGTERM cancela la previa y mata el hijo del transporte sin reclamar', async () => {
+  const remote = join(dir, 'remote.git');
+  expect(Bun.spawnSync(['git', 'clone', '-q', '--bare', repo, remote]).exitCode).toBe(0);
+  const pidFile = join(dir, 'transport-pid'), upload = join(dir, 'upload-pack');
+  writeFileSync(upload, `#!/bin/sh\nsleep 77 &\nprintf '%s' "$!" > '${pidFile}'\nwait\n`, { mode: 0o700 });
+  git('remote', 'add', 'origin', remote); git('config', 'remote.origin.uploadpack', upload);
+  const { ws, change } = setup();
+  const started = written(pidFile);
+  const pool = runPool(store, { workstream: ws.id, stateDir: dir, untilIdle: true, log: () => {} });
+  let pid: number | undefined;
+  try {
+    await started;
+    pid = Number(readFileSync(pidFile, 'utf8'));
+    process.emit('SIGTERM');
+    const stopped = await Promise.race([pool.then(() => true), Bun.sleep(2000).then(() => false)]);
+    expect(stopped).toBe(true);
+    // Un zombi ya no ejecuta; puede esperar a que init lo recoja.
+    const state = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString().trim();
+    expect(state === '' || state.startsWith('Z')).toBe(true);
+    expect(store.getChange(change.id).status).toBe('pending');
+    expect(store.listActivities({ changeId: change.id }).every(a => a.status === 'pending')).toBe(true);
+  } finally {
+    process.emit('SIGTERM');
+    if (pid) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    await pool;
+  }
+}, 25_000);
+
+
+test('H5: el límite de la previa mata también al hijo del transporte', async () => {
+  const remote = join(dir, 'remote.git');
+  expect(Bun.spawnSync(['git', 'clone', '-q', '--bare', repo, remote]).exitCode).toBe(0);
+  const pidFile = join(dir, 'transport-pid'), upload = join(dir, 'upload-pack');
+  writeFileSync(upload, `#!/bin/sh\nsleep 77 &\nprintf '%s' "$!" > '${pidFile}'\nwait\n`, { mode: 0o700 });
+  git('remote', 'add', 'origin', remote); git('config', 'remote.origin.uploadpack', upload);
+  const controller = new AbortController();
+  const started = written(pidFile);
+  const probe = checkGitReady(repo, controller.signal);
+  let pid: number | undefined;
+  try {
+    await started;
+    pid = Number(readFileSync(pidFile, 'utf8'));
+    const result = await Promise.race([probe, Bun.sleep(20_000).then(() => null)]);
+    expect(result?.remote).toContain('GIT_REMOTE_UNREACHABLE');
+    const state = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString().trim();
+    expect(state === '' || state.startsWith('Z')).toBe(true);
+  } finally {
+    controller.abort();
+    if (pid) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    await probe;
+  }
+}, 25_000);
+
+test('H1: renovar una identidad personal ausente no repite la consulta remota cuando escribe fab', async () => {
+  git('config', 'user.name', ''); git('config', 'user.email', '');
+  const remote = join(dir, 'remote.git');
+  expect(Bun.spawnSync(['git', 'clone', '-q', '--bare', repo, remote]).exitCode).toBe(0);
+  const count = join(dir, 'count'), upload = join(dir, 'upload-pack');
+  writeFileSync(upload, `#!/bin/sh\nprintf 'probe\\n' >> '${count}'\nexec git-upload-pack "$@"\n`, { mode: 0o700 });
+  git('remote', 'add', 'origin', remote); git('config', 'remote.origin.uploadpack', upload);
+  const { digest } = saveProfile(dir, { ...defaultProfile(), schemaVersion: 2, harness: 'fake', roles: { implement: { harness: 'codex' } } });
+  // Ambas investigaciones son fake y paran en revisión; nunca se lanza Codex.
+  const ws = store.createWorkstream({ slug: 'factory-cache', repo, goal: 'g', agent: 'fake', profile: digest, requireChangeApproval: false });
+  store.setWorkstreamState(ws.id, 'active');
+  const first = store.createChange(ws.id, 'primero', 'd'), second = store.createChange(ws.id, 'segundo', 'd');
+  await runPool(store, { workstream: ws.id, stateDir: dir, untilIdle: true, log: () => {} });
+  expect(store.getChange(first.id).status).toBe('in_review');
+  expect(store.getChange(second.id).status).toBe('in_review');
+  expect(readFileSync(count, 'utf8').trim().split('\n')).toHaveLength(1);
 });
