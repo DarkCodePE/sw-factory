@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.ts';
+import { writeManifest } from '../src/manifest.ts';
 import { costRateAt } from '../src/attempt-cost.ts';
 import { calculateMetrics, prSize } from '../src/metrics.ts';
 import { metricsPage } from '../src/web-metrics.ts';
@@ -17,10 +18,10 @@ beforeEach(() => {
 });
 afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
 
-const diff = (lines: number) => `diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, i) => `+l${i}`).join('\n')}\n`;
+const runJson = (id: string, body: unknown) => { mkdirSync(join(dir, 'runs', id), { recursive: true }); writeFileSync(join(dir, 'runs', id, 'run.json'), typeof body === 'string' ? body : JSON.stringify(body)); };
 function change(title: string, lines: number | null, costUsd: number | null): string {
   const c = store.createChange(ws, title, 'd');
-  if (lines !== null) { mkdirSync(join(dir, 'runs', c.id), { recursive: true }); writeFileSync(join(dir, 'runs', c.id, 'diff.patch'), diff(lines)); }
+  if (lines !== null) runJson(c.id, { diffLines: { added: lines, removed: 0 } });
   if (costUsd !== null) {
     const a = store.listActivities({ changeId: c.id })[0]!, id = `k-${c.id}`;
     store.beginCostAttempt(a, { id, rate: costRateAt(dir, store.now(), null), remote: false, runner: null, adapter: 'fake', legacyCount: 0 });
@@ -58,29 +59,42 @@ test('T123: la TUI muestra el coste del change seleccionado; sin coste medido di
   } finally { sin.close(); }
 });
 
-// H5: huecos que dejaban sobrevivir mutaciones (m23, m24, m25, m26, m29, m30).
+// H5/D-1: el recuento viene de run.json, no de leer diff.patch.
 const sizesOf = () => Object.fromEntries(calculateMetrics(store, dir).spending.sizes.map(g => [g.name, g.total.measured]));
-function withPatch(title: string, patch: string | 'dir'): void {
-  const id = change(title, null, 0.01);
-  mkdirSync(join(dir, 'runs', id), { recursive: true });
-  if (patch === 'dir') mkdirSync(join(dir, 'runs', id, 'diff.patch'));
-  else writeFileSync(join(dir, 'runs', id, 'diff.patch'), patch);
-}
 
-test('T123: se cuentan líneas borradas y no las cabeceras', () => {
-  withPatch('borra 101', `diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,101 +0,0 @@\n${Array.from({ length: 101 }, (_, i) => `-l${i}`).join('\n')}\n`);
+test('T123: se suman líneas añadidas y borradas', () => {
+  const id = change('mixto', null, 0.01);
+  runJson(id, { diffLines: { added: 50, removed: 51 } });
   expect(sizesOf()).toEqual({ M: 10_000 });
-  // 100 añadidas más las dos cabeceras: si las cabeceras contaran, serían 102 (M).
-  store.db.run('DELETE FROM cost_attempts');
-  rmSync(join(dir, 'runs'), { recursive: true });
-  withPatch('añade 100', diff(100));
-  expect(sizesOf()).toEqual({ S: 10_000 });
 });
 
-test('T123: un diff truncado o ilegible cae en «Sin dato» y no rompe Métricas', () => {
-  withPatch('truncado', diff(2000).replace(/\+l/g, `+${'x'.repeat(200)}`));
-  withPatch('ilegible', 'dir');
-  expect(sizesOf()).toEqual({ 'Sin dato': 20_000 });
+test('T123: un diff.patch ya no cuenta; sin recuento en run.json, o ilegible, es «Sin dato» y no rompe Métricas', () => {
+  const a = change('solo diff.patch', null, 0.01);
+  mkdirSync(join(dir, 'runs', a), { recursive: true }); writeFileSync(join(dir, 'runs', a, 'diff.patch'), '+x\n');
+  runJson(change('json roto', null, 0.01), '{no es json');
+  runJson(change('recuento inválido', null, 0.01), { diffLines: { added: 'x', removed: 1 } });
+  mkdirSync(join(dir, 'runs', change('run.json es un dir', null, 0.01), 'run.json'), { recursive: true });
+  expect(sizesOf()).toEqual({ 'Sin dato': 40_000 });
+});
+
+test('T123 (H1-H3): run.json real guarda el recuento de git; un diff grande o con «-- » no se pierde', () => {
+  const repo = join(dir, 'repo'); mkdirSync(repo);
+  const git = (...a: string[]) => { const p = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: repo }); expect(p.exitCode).toBe(0); return p.stdout.toString().trim(); };
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'a.sql'), Array.from({ length: 101 }, (_, i) => `-- c${i}`).join('\n') + '\n');
+  git('add', '.'); git('commit', '-qm', 'base'); const base = git('rev-parse', 'HEAD');
+  git('rm', '-q', 'a.sql'); writeFileSync(join(repo, 'big.txt'), Array.from({ length: 2000 }, () => 'x'.repeat(200)).join('\n') + '\n');
+  git('add', '.'); git('commit', '-qm', 'cambio');
+  const w = store.createWorkstream({ slug: 'real', goal: 'g', repo }).id;
+  const c = store.createChange(w, 'real', 'd');
+  store.db.run('UPDATE changes SET base_sha = ?, branch = ? WHERE id = ?', [base, 'main', c.id]);
+  writeManifest(store, c.id, dir);
+  const run = JSON.parse(readFileSync(join(dir, 'runs', c.id, 'run.json'), 'utf8'));
+  expect(run.diffLines).toEqual({ added: 2000, removed: 101 });
+  const a = store.listActivities({ changeId: c.id })[0]!;
+  store.beginCostAttempt(a, { id: 'k', rate: costRateAt(dir, store.now(), null), remote: false, runner: null, adapter: 'fake', legacyCount: 0 });
+  store.finishCostAttempt('k', { costUsd: 0.01 }, 1000);
+  expect(sizesOf()).toEqual({ XL: 10_000 });
 });
 
 test('T123: las filas salen en el orden S, M, L, XL, Sin dato aunque se creen al revés', () => {
