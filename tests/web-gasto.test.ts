@@ -165,7 +165,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('tarifa versión#hash12 y versión antigua sin hash se procesan correctamente', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T10:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item1 = seedItem({
       title: 'Tarifa con hash',
       date,
@@ -215,7 +215,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('tabla de los 20 PR más caros muestra orden por coste, tope de 20, URL de PR y desglose', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     // Crear 22 PRs con costes crecientes
     for (let i = 1; i <= 22; i++) {
       const cost = i * 1.0;
@@ -269,7 +269,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
     // Intento remoto sin la marca remoteDeclared: m.cost.total es 0.50, pero spending es desconocido
     const itemA = seedItem({
       title: 'Change con gasto no medido en spending',
-      date: `${today}T10:00:00.000Z`,
+      date: `${today}T00:00:00.000Z`,
       attemptCosts: [0.50],
       inferenceAttempts: [{
         adapter: 'claude',
@@ -278,7 +278,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
     });
     store.beginCostAttempt(itemA.activity, {
       id: 'att-remoto',
-      rate: costRateAt(dir, `${today}T10:00:00.000Z`, 'torre'),
+      rate: costRateAt(dir, `${today}T00:00:00.000Z`, 'torre'),
       remote: true,
       runner: 'torre',
       adapter: 'claude',
@@ -303,7 +303,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H2: nada no medido sale como 0.00 en desglose ni en ranking de PRs', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T11:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
 
     // 1. Change histórico sin intentos modernos de cómputo ni plataforma
     seedItem({
@@ -379,7 +379,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
     // 2. Change moderno con coste completo medido
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const modernItem = seedItem({
       title: 'Change moderno completo',
       date,
@@ -421,7 +421,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
       const c = store.triageSignal(s.id);
       const a = store.listActivities({ changeId: c.id })[0]!;
       const isUnknown = u === 'usr-5';
-      const date = `${today}T11:00:00.000Z`;
+      const date = `${today}T00:00:00.000Z`;
       store.db.query("UPDATE changes SET created_at=?, status='completed' WHERE id=?").run(date, c.id);
       store.db.query("UPDATE activities SET created_at=?, started_at=?, completed_at=?, kind='investigation', status='completed' WHERE id=?").run(date, date, date, a.id);
       const runDir = join(dir, 'runs', c.id);
@@ -470,7 +470,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
       const c = store.triageSignal(s.id);
       const a = store.listActivities({ changeId: c.id })[0]!;
       const isRemote = u === 'usr-b';
-      const date = `${today}T11:00:00.000Z`;
+      const date = `${today}T00:00:00.000Z`;
       store.db.query("UPDATE changes SET created_at=?, status='completed' WHERE id=?").run(date, c.id);
       store.db.query("UPDATE activities SET created_at=?, started_at=?, completed_at=?, kind='investigation', status='completed' WHERE id=?").run(date, date, date, a.id);
       const runDir = join(dir, 'runs', c.id);
@@ -501,7 +501,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H4: escenario x1-mezcla en la suite (mata M01 en changeCost y M02 en adapters/models)', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
 
     // A: intento remoto actual con remoteDeclared
     const itemA = seedItem({
@@ -562,7 +562,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H6: referencia de tarifa versión#hash12 visible en tabla plegada de Coste por día', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T10:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item1 = seedItem({
       title: 'Tarifa con hash',
       date,
@@ -613,7 +613,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H8: textos coherentes con los datos: columna de intentos, singular en conteo y modelo No medido', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T10:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     // Intento único sin modelo efectivo (evidencia anterior a T108)
     const item = seedItem({
       title: 'Change anterior a T108 sin modelo efectivo',
@@ -666,7 +666,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M18 - el título del change en «Los 20 PR más caros» escapa HTML hostil', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const hostileTitle = '<b onmouseover=alert(1)>hostil & peligroso</b>';
     const item = seedItem({
       title: hostileTitle,
@@ -704,7 +704,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
     const s = store.addSignal(ws.id, 's-n14', 'b', { source: 'cli', actorId: 'usr-n14' });
     const c = store.triageSignal(s.id);
     const a = store.listActivities({ changeId: c.id })[0]!;
-    const date = `${d2}T12:00:00.000Z`;
+    const date = `${d2}T00:00:00.000Z`;
     store.db.query("UPDATE changes SET created_at=?, status='completed' WHERE id=?").run(date, c.id);
     store.db.query("UPDATE activities SET created_at=?, kind='investigation', status='completed' WHERE id=?").run(date, a.id);
     store.beginCostAttempt(a, {
@@ -733,7 +733,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: N16 - la nota de tarifas aplicadas escapa HTML hostil', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({ title: 'Change tarifa hostil', date });
     store.beginCostAttempt(item.activity, {
       id: 'att-n16',
@@ -757,7 +757,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: N18 - unknownCount === 1 usa singular «1 intento sin coste completo medido»', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({ title: 'Change con un intento desconocido', date });
     store.beginCostAttempt(item.activity, {
       id: 'att-n18',
@@ -779,7 +779,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M05 - spending.models agrupa por inferencia y no por total', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({
       title: 'Change modelo inferencia vs total',
       date,
@@ -810,7 +810,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M07 - intento actual preserva su adapter en spending.adapters', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({ title: 'Change adapter preservado', date });
     store.beginCostAttempt(item.activity, {
       id: 'att-m07',
@@ -831,7 +831,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M12 - spending.by.worker agrupa por worker y no por originActorId', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({ title: 'Change worker vs actor', date });
     store.db.query("UPDATE changes SET origin_source='cli', origin_actor_id='actor-alice' WHERE id=?").run(item.change.id);
     store.beginCostAttempt(item.activity, {
@@ -854,7 +854,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M13 - spending.by.source agrupa por originSource y no por worker', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({ title: 'Change source vs worker', date });
     store.db.query("UPDATE changes SET origin_source='cli' WHERE id=?").run(item.change.id);
     store.beginCostAttempt(item.activity, {
@@ -876,7 +876,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M17 - la URL del PR en los 20 PR escapa caracteres especiales', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({
       title: 'Change PR con query params',
       date,
@@ -913,7 +913,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
       const s = store.addSignal(ws.id, `s-${u}`, 'b', { source: 'cli', actorId: u });
       const c = store.triageSignal(s.id);
       const a = store.listActivities({ changeId: c.id })[0]!;
-      const date = `${today}T12:00:00.000Z`;
+      const date = `${today}T00:00:00.000Z`;
       store.db.query("UPDATE changes SET created_at=?, status='completed', origin_actor_id=? WHERE id=?").run(date, u, c.id);
       store.db.query("UPDATE activities SET created_at=?, kind='investigation', status='completed' WHERE id=?").run(date, a.id);
       store.beginCostAttempt(a, {
@@ -946,7 +946,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
       const s = store.addSignal(ws.id, `s-${w}`, 'b', { source: 'cli' });
       const c = store.triageSignal(s.id);
       const a = store.listActivities({ changeId: c.id })[0]!;
-      const date = `${today}T12:00:00.000Z`;
+      const date = `${today}T00:00:00.000Z`;
       store.db.query("UPDATE changes SET created_at=?, status='completed' WHERE id=?").run(date, c.id);
       store.db.query("UPDATE activities SET created_at=?, kind='investigation', status='completed' WHERE id=?").run(date, a.id);
       store.beginCostAttempt(a, {
@@ -972,7 +972,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M28 - la tabla de modelos usa el campo de inferencia y no el total', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const item = seedItem({
       title: 'Change modelo tabla inferencia',
       date,
@@ -1001,7 +1001,7 @@ describe('Pestaña Gasto en la web (T113)', () => {
 
   test('T113-H15: M31 - la tarjeta de fuentes y su tabla formatean etiquetas con SOURCES_LABELS', () => {
     const today = new Date().toISOString().slice(0, 10);
-    const date = `${today}T12:00:00.000Z`;
+    const date = `${today}T00:00:00.000Z`;
     const ws = store.getWorkstream('ws-test');
     for (const [source, label] of [['cli', 'CLI'], ['jira', 'Jira']] as const) {
       const s = store.addSignal(ws.id, `s-${source}`, 'b', { source: source as any });
