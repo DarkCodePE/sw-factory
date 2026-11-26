@@ -18,10 +18,10 @@ beforeEach(() => {
 });
 afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
 
-const runJson = (id: string, body: unknown) => { mkdirSync(join(dir, 'runs', id), { recursive: true }); writeFileSync(join(dir, 'runs', id, 'run.json'), typeof body === 'string' ? body : JSON.stringify(body)); };
+const runJson = (id: string, body: unknown, file = 'diff-lines.json') => { mkdirSync(join(dir, 'runs', id), { recursive: true }); writeFileSync(join(dir, 'runs', id, file), typeof body === 'string' ? body : JSON.stringify(body)); };
 function change(title: string, lines: number | null, costUsd: number | null): string {
   const c = store.createChange(ws, title, 'd');
-  if (lines !== null) runJson(c.id, { diffLines: { added: lines, removed: 0 } });
+  if (lines !== null) runJson(c.id, { added: lines, removed: 0 });
   if (costUsd !== null) {
     const a = store.listActivities({ changeId: c.id })[0]!, id = `k-${c.id}`;
     store.beginCostAttempt(a, { id, rate: costRateAt(dir, store.now(), null), remote: false, runner: null, adapter: 'fake', legacyCount: 0 });
@@ -64,7 +64,7 @@ const sizesOf = () => Object.fromEntries(calculateMetrics(store, dir).spending.s
 
 test('T123: se suman líneas añadidas y borradas', () => {
   const id = change('mixto', null, 0.01);
-  runJson(id, { diffLines: { added: 50, removed: 51 } });
+  runJson(id, { added: 50, removed: 51 });
   expect(sizesOf()).toEqual({ M: 10_000 });
 });
 
@@ -72,9 +72,18 @@ test('T123: un diff.patch ya no cuenta; sin recuento en run.json, o ilegible, es
   const a = change('solo diff.patch', null, 0.01);
   mkdirSync(join(dir, 'runs', a), { recursive: true }); writeFileSync(join(dir, 'runs', a, 'diff.patch'), '+x\n');
   runJson(change('json roto', null, 0.01), '{no es json');
-  runJson(change('recuento inválido', null, 0.01), { diffLines: { added: 'x', removed: 1 } });
-  mkdirSync(join(dir, 'runs', change('run.json es un dir', null, 0.01), 'run.json'), { recursive: true });
-  expect(sizesOf()).toEqual({ 'Sin dato': 40_000 });
+  runJson(change('recuento inválido', null, 0.01), { added: 'x', removed: 1 });
+  mkdirSync(join(dir, 'runs', change('es un dir', null, 0.01), 'diff-lines.json'), { recursive: true });
+  runJson(change('negativo', null, 0.01), { added: -500, removed: 0 });
+  runJson(change('removed negativo', null, 0.01), { added: 500, removed: -500 });
+  runJson(change('removed inválido', null, 0.01), { added: 1, removed: 'x' });
+  expect(sizesOf()).toEqual({ 'Sin dato': 70_000 });
+});
+
+test('T123 (N1): un run.json de más de 256 KiB no hace perder el recuento', () => {
+  const id = change('run grande', 500, 0.01);
+  runJson(id, { result: 'x'.repeat(300 * 1024) }, 'run.json');
+  expect(sizesOf()).toEqual({ L: 10_000 });
 });
 
 test('T123 (H1-H3): run.json real guarda el recuento de git; un diff grande o con «-- » no se pierde', () => {
@@ -83,17 +92,20 @@ test('T123 (H1-H3): run.json real guarda el recuento de git; un diff grande o co
   git('init', '-q', '-b', 'main');
   writeFileSync(join(repo, 'a.sql'), Array.from({ length: 101 }, (_, i) => `-- c${i}`).join('\n') + '\n');
   git('add', '.'); git('commit', '-qm', 'base'); const base = git('rev-parse', 'HEAD');
-  git('rm', '-q', 'a.sql'); writeFileSync(join(repo, 'big.txt'), Array.from({ length: 2000 }, () => 'x'.repeat(200)).join('\n') + '\n');
+  git('rm', '-q', 'a.sql'); writeFileSync(join(repo, 'bin.dat'), Buffer.from([0, 1, 2, 255, 0])); writeFileSync(join(repo, 'big.txt'), Array.from({ length: 2000 }, () => 'x'.repeat(200)).join('\n') + '\n');
   git('add', '.'); git('commit', '-qm', 'cambio');
   const w = store.createWorkstream({ slug: 'real', goal: 'g', repo }).id;
   const c = store.createChange(w, 'real', 'd');
   store.db.run('UPDATE changes SET base_sha = ?, branch = ? WHERE id = ?', [base, 'main', c.id]);
   writeManifest(store, c.id, dir);
-  const run = JSON.parse(readFileSync(join(dir, 'runs', c.id, 'run.json'), 'utf8'));
-  expect(run.diffLines).toEqual({ added: 2000, removed: 101 });
+  const run = JSON.parse(readFileSync(join(dir, 'runs', c.id, 'diff-lines.json'), 'utf8'));
+  expect(run).toEqual({ added: 2000, removed: 101 }); // el binario (numstat «-») cuenta 0 y no anula el recuento
   const a = store.listActivities({ changeId: c.id })[0]!;
   store.beginCostAttempt(a, { id: 'k', rate: costRateAt(dir, store.now(), null), remote: false, runner: null, adapter: 'fake', legacyCount: 0 });
   store.finishCostAttempt('k', { costUsd: 0.01 }, 1000);
+  expect(sizesOf()).toEqual({ XL: 10_000 });
+  // Sin el repo no hay git ni commits: se conserva el recuento anterior.
+  rmSync(repo, { recursive: true, force: true }); writeManifest(store, c.id, dir);
   expect(sizesOf()).toEqual({ XL: 10_000 });
 });
 

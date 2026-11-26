@@ -151,6 +151,8 @@ test('scores: la explicación del juez (rationale) y el error no salen por la le
 test('ops/read: transcript, coste, eventos de change y preguntas se niegan al viewer (404) y se dan a los demás', async () => {
   const act = c.store.listActivities({ changeId })[0]!.id;
   for (const path of [`/changes/${changeId}/events`, `/changes/${changeId}/cost`, `/activities/${act}/transcript`, '/questions']) {
+    // Con query o ruta con barras raras también se niega (la comprobación mira el pathname).
+    expect([path, (await read('viewer', `${path}?ws=${ws.slug}`)).status]).toEqual([path, 404]);
     expect([path, (await read('viewer', path)).status]).toEqual([path, 404]);
     for (const role of ['owner', 'admin', 'member'] as Role[]) expect([role, path, (await read(role, path)).status]).toEqual([role, path, 200]);
   }

@@ -97,7 +97,7 @@ test('T122: ninguna acción expuesta por la API casa con una ruta de merge o de 
   const { ACTIONS } = await import('../src/web-actions.ts');
   for (const [name, a] of Object.entries(ACTIONS)) {
     if (a.api === false) continue;
-    expect(name).not.toMatch(/merge|pr/i);
+    expect(name).not.toMatch(/merge|(^|[^a-z])pr([^a-z]|$)/i); // «pr» como palabra, no dentro de «approve» o «improve»
     for (const p of [`/changes/${change}/merge`, `/changes/${change}/pr`, `/changes/${change}/merge/create`]) expect(a.path.test(p)).toBe(false);
   }
 });
