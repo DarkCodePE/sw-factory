@@ -146,3 +146,12 @@ test('scores: la explicación del juez (rationale) y el error no salen por la le
   expect(text).toContain('"id":"s1"');
   expect(text).not.toContain('MARCA-');
 });
+
+// T122 D-2: las rutas de lectura nuevas no se le dan al viewer; los demás roles las leen.
+test('ops/read: transcript, coste, eventos de change y preguntas se niegan al viewer (404) y se dan a los demás', async () => {
+  const act = c.store.listActivities({ changeId })[0]!.id;
+  for (const path of [`/changes/${changeId}/events`, `/changes/${changeId}/cost`, `/activities/${act}/transcript`, '/questions']) {
+    expect([path, (await read('viewer', path)).status]).toEqual([path, 404]);
+    for (const role of ['owner', 'admin', 'member'] as Role[]) expect([role, path, (await read(role, path)).status]).toEqual([role, path, 200]);
+  }
+});

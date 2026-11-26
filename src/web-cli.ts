@@ -129,6 +129,8 @@ async function readJson(req: Request, max: number): Promise<Record<string, unkno
 
 /** Texto sin metadatos de otros: los viewers no reciben texto libre generado por workers (§4.2). */
 const FREE_TEXT = new Set(['result', 'error', 'reviewComment', 'summary', 'question', 'text']);
+/** Lecturas de T122 (D-2): un viewer no las recibe; no leía nada de esto antes. */
+const VIEWER_DENIED = /^\/(questions|changes\/[^/]+\/(events|cost)|activities\/[^/]+\/transcript)$/;
 /** Proyección por ruta: el mensaje de un evento lleva texto libre tras el primer «: » (motivo, comentario, título), que un viewer no recibe. */
 export function viewerRead(path: string, v: unknown): unknown {
   const data = viewerProjection(v);
@@ -315,6 +317,7 @@ export function cliRoutes(opts: CliRoutesOptions) {
         const path = fields.path ?? '';
         if (!/^\/[\w/?=&.-]{0,200}$/.test(path)) throw new StoreError('invalid_input', 'ruta de lectura inválida');
         const url = new URL(`http://x${path}`);
+        if (p.role === 'viewer' && VIEWER_DENIED.test(url.pathname)) throw new StoreError('not_found', 'ruta no encontrada');
         const data = route(store, url, url.pathname) ?? extraRoute(store, url, url.pathname);
         if (data === undefined) throw new StoreError('not_found', 'ruta no encontrada');
         return p.role === 'viewer' ? viewerRead(url.pathname, data) : data;
