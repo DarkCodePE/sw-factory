@@ -109,6 +109,29 @@ test('T123 (H1-H3): run.json real guarda el recuento de git; un diff grande o co
   expect(sizesOf()).toEqual({ XL: 10_000 });
 });
 
+test('T123 (N2): un diff de 0 líneas (rama sin commits, solo binarios, `* -diff`) es «Sin dato», no S', () => {
+  const repo = join(dir, 'repo0'); mkdirSync(repo);
+  const git = (...a: string[]) => { const p = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: repo }); expect(p.exitCode).toBe(0); return p.stdout.toString().trim(); };
+  git('init', '-q', '-b', 'main'); writeFileSync(join(repo, 'a.txt'), 'a\n'); git('add', '.'); git('commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD'), w = store.createWorkstream({ slug: 'cero', goal: 'g', repo }).id;
+  const medir = (branch: string) => {
+    const c = store.createChange(w, branch, 'd');
+    store.db.run('UPDATE changes SET base_sha = ?, branch = ? WHERE id = ?', [base, branch, c.id]);
+    writeManifest(store, c.id, dir);
+    expect(JSON.parse(readFileSync(join(dir, 'runs', c.id, 'diff-lines.json'), 'utf8'))).toEqual({ added: 0, removed: 0 });
+    const a = store.listActivities({ changeId: c.id })[0]!;
+    store.beginCostAttempt(a, { id: `k-${c.id}`, rate: costRateAt(dir, store.now(), null), remote: false, runner: null, adapter: 'fake', legacyCount: 0 });
+    store.finishCostAttempt(`k-${c.id}`, { costUsd: 0.01 }, 1000);
+  };
+  git('branch', 'vacia'); medir('vacia'); // sin commits
+  git('checkout', '-qb', 'bin'); writeFileSync(join(repo, 'b.bin'), Buffer.from([0, 1, 2, 255, 0])); git('add', '.'); git('commit', '-qm', 'bin');
+  git('checkout', '-q', 'main'); // solo binarios: numstat «-»
+  medir('bin');
+  git('checkout', '-qb', 'nodiff', base); writeFileSync(join(repo, '.gitattributes'), '* -diff\n'); writeFileSync(join(repo, 'a.txt'), Array.from({ length: 1200 }, (_, i) => `l${i}`).join('\n') + '\n');
+  git('add', '.'); git('commit', '-qm', 'nodiff'); medir('nodiff');
+  expect(sizesOf()).toEqual({ 'Sin dato': 30_000 });
+});
+
 test('T123: las filas salen en el orden S, M, L, XL, Sin dato aunque se creen al revés', () => {
   change('sin diff', null, 0.01); change('xl', 1200, 0.01); change('l', 500, 0.01); change('m', 200, 0.01); change('s', 10, 0.01);
   expect(calculateMetrics(store, dir).spending.sizes.map(g => g.name)).toEqual(['S', 'M', 'L', 'XL', 'Sin dato']);

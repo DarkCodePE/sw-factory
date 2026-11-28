@@ -9,12 +9,13 @@ export const METRICS_LIMIT = 1000;
 const PR_SIZES = [['S', 100], ['M', 300], ['L', 1000], ['XL', Infinity]] as const;
 const sizeRank = (key: string | null) => key === null ? PR_SIZES.length : PR_SIZES.findIndex(([n]) => n === key);
 export const prSize = (lines: number) => PR_SIZES.find(([, max]) => lines <= max)![0];
-/** Líneas cambiadas (añadidas + borradas) que `diff-lines.json` guarda al cerrar el run; null si falta o no se puede leer (changes anteriores). */
+/** Líneas cambiadas (añadidas + borradas) que `diff-lines.json` guarda al cerrar el run; null si falta, no se puede leer (changes anteriores) o es 0. */
 function diffLines(stateDir: string, changeId: string): number | null {
   try {
     const d = readEvidence(stateDir, evidencePath(changeId, 'diff-lines.json'));
     const n = d && JSON.parse(d.text);
-    return Number.isSafeInteger(n?.added) && n.added >= 0 && Number.isSafeInteger(n?.removed) && n.removed >= 0 ? n.added + n.removed : null;
+    const ok = Number.isSafeInteger(n?.added) && n.added >= 0 && Number.isSafeInteger(n?.removed) && n.removed >= 0;
+    return ok && n.added + n.removed > 0 ? n.added + n.removed : null; // 0 líneas (sin commits, solo binarios, `* -diff`) es «Sin dato», no S (D: opción B)
   } catch { return null; }
 }
 /** Coste total medido de un change (µUSD); null si no hay intentos o alguno no tiene coste completo. */
