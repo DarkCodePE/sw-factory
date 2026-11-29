@@ -2,6 +2,7 @@
   "name": "@okuanb/fab",
   "version": "0.0.0",
   "type": "module",
+  "license": "Apache-2.0",
   "description": "FAB: agente y fábrica de software con runtime propio",
   "bin": { "fab": "bin/fab.mjs" },
   "scripts": { "postinstall": "node postinstall.mjs" },

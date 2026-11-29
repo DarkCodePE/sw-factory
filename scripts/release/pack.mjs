@@ -21,7 +21,7 @@ const pkg = await readJson(join(staging, 'package.json')); pkg.version = current
 await writeJson(join(staging, 'package.json'), pkg); await writeJson(join(staging, 'release-manifest.json'), manifest);
 await chmod(join(staging, 'bin/fab.mjs'), 0o755);
 const [packed] = JSON.parse(run('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', directory], { cwd: staging }));
-const inventory = ['README.md', 'package.json', 'bin/fab.mjs', 'runtime.mjs', 'postinstall.mjs', 'release-manifest.json'];
+const inventory = ['LICENSE', 'README.md', 'package.json', 'bin/fab.mjs', 'runtime.mjs', 'postinstall.mjs', 'release-manifest.json'];
 assert(packed.files.length === inventory.length && packed.files.every(file => inventory.includes(file.path)), 'Unexpected npm package payload');
 await writeJson(join(directory, 'release-manifest.json'), manifest);
 await buildInstallers(directory, currentVersion);
