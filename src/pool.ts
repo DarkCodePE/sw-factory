@@ -30,7 +30,7 @@ import { HEARTBEAT_INTERVAL_MS, isBusyError, LEASE_TTL_MS, StoreError, type Acti
 import { buildValidatorPrompt } from './validators/prompts.ts';
 import { protectedIntegrity, purgeRegenerableCaches } from './validators/integrity.ts';
 import { parseVerdict } from './validators/verdict.ts';
-import { branchCommits, commitWorktree, ensureWorktree, GIT_SAFE_FLAGS, WorktreeNeedsRepair } from './worktrees.ts';
+import { branchCommits, checkGitIdentities, checkGitReady, commitWorktree, ensureWorktree, GIT_SAFE_FLAGS, WorktreeNeedsRepair, type GitReadiness } from './worktrees.ts';
 import { defaultRules, ThreatMonitor } from './threatmon/index.ts';
 
 async function getWorktreeDiff(worktreePath: string, baseSha?: string): Promise<string> {
@@ -189,6 +189,7 @@ export async function processActivity(
   opts: PoolOptions,
   abortController = new AbortController(),
   agentChecks = new Map<string, AgentStartCheck>(),
+  gitReadiness?: GitReadiness,
 ): Promise<void> {
   const log = opts.log ?? console.log;
   const heartbeatIntervalMs = opts.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
@@ -266,6 +267,25 @@ export async function processActivity(
     if (runnerProblem) {
       store.setActivityProvenance(a.id, profileDigest, fabSha());
       store.blockActivity(a.id, workerId, runnerProblem);
+      return;
+    }
+    const ready = gitReadiness ?? await checkGitReady(ws.repo, abortController.signal);
+    // El rol que escribe puede usar otro adaptador/runner que el de investigación.
+    const implement = resolveRole(profile, 'implement', ws.agent, opts.agentOverride);
+    const implementRunner = roleRunner(profile, 'implement') ?? ws.runner;
+    const gitChannel = hasAdmission(store) && isChannelChange(new AdmissionDb(store), change.id);
+    const implementTarget = implementRunner === null ? null : store.findRunner(implementRunner);
+    const factoryIdentity = opts.confine || gitChannel ||
+      (implementTarget?.kind === 'local' && implementTarget.options.confine === true) ||
+      getAgent(implement.adapter).factoryCommits ||
+      implementTarget?.kind === 'ssh';
+    abortController.signal.throwIfAborted();
+    if (ready.remote) store.event(ws.id, 'warning', ready.remote, change.id, a.id);
+    const gitProblem = ready.repository ?? (factoryIdentity ? ready.factoryIdentity : ready.identity);
+    if (gitProblem) {
+      store.setActivityProvenance(a.id, profileDigest, fabSha());
+      store.blockActivity(a.id, workerId, gitProblem);
+      log(`[${workerId}] ${a.kind} blocked: ${gitProblem}`);
       return;
     }
     const { path, branch, baseSha } = await ensureWorktree(ws.repo, opts.stateDir, change.id);
@@ -776,6 +796,8 @@ export async function runPool(store: Store, opts: PoolOptions): Promise<void> {
   const adm = opts.live || hasAdmission(store) ? new AdmissionDb(store) : undefined; // una vez, no en cada vuelta del bucle (B3)
   const running = new Set<Promise<void>>();
   const activeControllers = new Map<Promise<void>, AbortController>();
+  let gitReadiness: GitReadiness | undefined;
+  const preflightController = new AbortController();
   let slot = 0;
   let interrupted = false;
   let triggerInterrupt: () => void;
@@ -786,6 +808,7 @@ export async function runPool(store: Store, opts: PoolOptions): Promise<void> {
   const onSignal = () => {
     if (interrupted) return;
     interrupted = true;
+    preflightController.abort();
     for (const controller of activeControllers.values()) {
       controller.abort();
     }
@@ -833,6 +856,18 @@ export async function runPool(store: Store, opts: PoolOptions): Promise<void> {
         const workerId = `w${(slot++ % current.workerConcurrency) + 1}-${process.pid}-${randomUUID()}`;
         let claimed: Activity | null = null;
         costRateAt(opts.stateDir, new Date().toISOString(), null); // H1: sin reclamo ni reintento gastado si el fichero se rompió
+        // No consulta Git con la cola vacía; conserva siempre el intento de reclamo.
+        // Si entra trabajo entre este SELECT y el CAS, processActivity hace la previa.
+        let readiness = gitReadiness;
+        if ((!readiness || readiness.repository || readiness.identity || readiness.factoryIdentity) &&
+            store.listActivities({ workstream: ws.id, status: 'pending' }).length) {
+          // Solo la identidad fallida se renueva; el remoto sigue siendo un aviso del arranque.
+          readiness = readiness && !readiness.repository ? { ...await checkGitIdentities(current.repo), remote: readiness.remote }
+            : await checkGitReady(current.repo, preflightController.signal);
+          gitReadiness = readiness;
+          log('comprobación Git previa terminada');
+        }
+        if (interrupted) break;
         try {
           claimed = store.claimActivity(ws.id, workerId, opts.leaseTtlMs);
         } catch (err) {
@@ -843,7 +878,7 @@ export async function runPool(store: Store, opts: PoolOptions): Promise<void> {
         }
         if (!claimed) break;
         const controller = new AbortController();
-        const p: Promise<void> = processActivity(store, claimed, workerId, opts, controller, agentChecks).finally(() => {
+        const p: Promise<void> = processActivity(store, claimed, workerId, opts, controller, agentChecks, readiness).finally(() => {
           running.delete(p);
           activeControllers.delete(p);
         });

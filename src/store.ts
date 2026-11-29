@@ -2195,6 +2195,13 @@ export class Store {
             this.setChangeStatus(a.changeId, 'in_review');
             this.event(ws.id, 'info', 'investigation awaiting spec review', a.changeId, a.id);
           } else {
+            // La política, nunca el informe del agente, omite la puerta. La transacción
+            // serializa la decisión y su evento, incluso al reencontrar una etapa antigua.
+            const message = 'stage_skipped: ' + JSON.stringify({ stage: 'spec_review', reason: 'requireApproval=false' });
+            if (!this.db.query('SELECT 1 FROM events WHERE change_id = ? AND message = ? LIMIT 1').get(a.changeId, message)) {
+              this.event(ws.id, 'info', message, a.changeId, a.id,
+                { actor: 'política del workstream', userId: null, source: 'workstream_policy' });
+            }
             this.insertActivity(ws.id, a.changeId, a.id, 'implementation', 'pending', null);
             this.setChangeStatus(a.changeId, 'pending');
           }

@@ -1,6 +1,7 @@
 // One git worktree per change, on branch fab/<short-change-id>, under <state>/worktrees/.
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { runProcess } from './agent/process.ts';
 
 export const GIT_SAFE_FLAGS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'diff.external='];
 
@@ -66,10 +67,16 @@ async function verifyWorktree(repoPath: string, path: string, branch: string): P
   }
 }
 
+/** Mismo diagnóstico de preparación para la previa y la creación del worktree. */
+function worktreeRepo(repo: string): string {
+  const path = resolve(repo);
+  if (!existsSync(join(path, '.git'))) throw new WorktreeNeedsRepair(`${path} is not a git repository`);
+  return path;
+}
+
 /** Create (or reuse) the worktree for a change. Investigation and implementation share it. */
 export async function ensureWorktree(repo: string, stateDir: string, changeId: string): Promise<{ path: string; branch: string; baseSha: string }> {
-  const repoPath = resolve(repo);
-  if (!existsSync(join(repoPath, '.git'))) throw new WorktreeNeedsRepair(`${repoPath} is not a git repository`);
+  const repoPath = worktreeRepo(repo);
   const branch = branchFor(changeId);
   const path = resolve(stateDir, 'worktrees', changeId.slice(0, 8));
   // Persist intent before Git starts: a crash (even after checkout) must fail closed on reuse.
@@ -201,4 +208,56 @@ export async function removeWorktree(repo: string, stateDir: string, changeId: s
       await git(repoPath, 'branch', '-D', branch);
     }
   }
+}
+
+export interface GitReadiness { repository?: string; identity?: string; factoryIdentity?: string; remote?: string }
+
+/** Solo lectura, sin prompts ni fetch. No devuelve identidades, URLs ni stderr de Git. */
+export async function checkGitIdentities(repo: string): Promise<GitReadiness> {
+  const result: GitReadiness = {};
+  try { repo = worktreeRepo(repo); }
+  catch (error) { return { repository: (error as Error).message }; }
+  for (const factory of [false, true]) {
+    try {
+      const flags = factory ? ['-c', 'user.name=fab', '-c', 'user.email=fab@localhost'] : [];
+      for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+        const value = await git(repo, ...flags, 'var', ident);
+        // Git acepta «nombre <>»; no lo tratamos como identidad configurada.
+        if (!/^.+ <[^<>\s]+> \d+ [+-]\d{4}$/.test(value)) throw new Error('empty identity');
+      }
+    } catch {
+      result[factory ? 'factoryIdentity' : 'identity'] = 'GIT_IDENTITY_UNUSABLE: no hay identidad Git utilizable; configura user.name y user.email y reintenta el change';
+    }
+  }
+  return result;
+}
+
+/** Diagnóstico remoto de solo lectura; la identidad puede renovarse sin otra llamada de red. */
+export async function checkGitReady(repo: string, signal?: AbortSignal): Promise<GitReadiness> {
+  const result = await checkGitIdentities(repo);
+  if (result.repository) return result;
+  try {
+    const remotes = (await git(repo, 'remote')).split('\n').filter(Boolean);
+    if (!remotes.length) return result; // Un repo local no necesita acceso de red.
+    let remote = remotes.includes('origin') ? 'origin' : remotes[0]!;
+    // Publicar empuja a origin. Sin origin, conserva el upstream como diagnóstico auxiliar.
+    if (!remotes.includes('origin')) {
+      try {
+        const branch = await git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+        const upstream = await git(repo, 'config', '--get', `branch.${branch}.remote`);
+        if (upstream === '.' || remotes.includes(upstream)) remote = upstream;
+      } catch { /* Sin upstream: el primer remoto configurado. */ }
+    }
+    if (remote !== '.') {
+      const deadline = AbortSignal.timeout(15_000);
+      const probeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+      const probe = await runProcess(['git', ...GIT_SAFE_FLAGS, 'ls-remote', '--', remote, 'HEAD'], repo,
+        { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, probeSignal, 256 * 1024, true);
+      if (probe.exitCode !== 0) throw new Error('remote unavailable');
+    }
+  } catch {
+    result.remote = 'GIT_REMOTE_UNREACHABLE: no se pudo comprobar la lectura del remoto Git; el trabajo continúa; revisa conexión y permisos antes de publicar (la previa no verifica permisos de escritura)';
+  }
+  return result;
 }
