@@ -19,7 +19,7 @@ import { runnersPage } from './web-runners.ts';
 import { runnerCheckAction, type RunnerCheckOptions } from './web-runner-check.ts';
 import { PROFILE_BODY_LIMIT, profilesPage } from './web-profile.ts';
 
-import { INBOX_JS, changePrLink, changesView, copyButton, inboxView, linksBlock, parseQuery, roleLink, type Ui } from './web-changes.ts';
+import { INBOX_JS, progressOf, changePrLink, changesView, copyButton, inboxView, linksBlock, parseQuery, roleLink, type Ui } from './web-changes.ts';
 import { THEME_JS, THEME_STYLE, themeControl } from './web-theme.ts';
 import { SIDEBAR_JS, SIDEBAR_STYLE, sidebarNav } from './web-sidebar.ts';
 import { activityScores } from './web-scorers.ts';
@@ -33,7 +33,7 @@ import { PUBLIC_PATHS, authorizeRead, serverConfigPage, serverWebhooksPage, stru
 import { attemptSection } from './web-attempts.ts';
 import { changeTurnSections, notesSection, turnEvidenceRoute } from './web-turns.ts';
 import { activityLogSection, transcriptSection } from './web-transcript.ts';
-import { signalsView } from './web-signals.ts';
+import { signalForm, signalsView } from './web-signals.ts';
 import { AUTOMATION_EDIT_ROUTE, AUTOMATION_EDITOR_JS, AUTOMATION_EDITOR_STYLE, automationEditor, automationsView } from './web-automations.ts';
 import { workstreamsBody, wizardPage } from './web-ws.ts';
 import { changeStages } from './flow.ts';
@@ -62,7 +62,7 @@ const money = (cost: number | null) => cost === null ? 'No medido' : `${cost.toF
 const empty = (text: string) => `<p class="empty">${escape(text)}</p>`;
 const ui: Ui = { escape, badge, labels };
 const TIMELINE_LIMIT = 200;
-const POLL = `document.addEventListener('input',e=>{const f=e.target.closest('form[method=post]');if(f)f.setAttribute('data-dirty','');});setInterval(async()=>{if(document.querySelector('form[data-dirty]'))return;try{const r=await fetch(location.href,{cache:'no-store'});if(!r.ok)return;const doc=new DOMParser().parseFromString(await r.text(),'text/html');window.fabNotify?.(doc);const oc=document.querySelector('nav a[href="/"]'),nc=doc.querySelector('nav a[href="/"]');if(oc&&nc&&oc.innerHTML!==nc.innerHTML)oc.innerHTML=nc.innerHTML;if(document.querySelector('form[data-dirty]')||document.hidden||document.activeElement?.matches('input:not([data-sel]),select,textarea')||window.getSelection()?.toString()||document.querySelector('details[open]'))return;const old=document.querySelector('main'),next=doc.querySelector('main');if(next)window.fabPrepare?.(next);if(old&&next&&old.innerHTML!==next.innerHTML){old.replaceWith(next);}}catch{}},2000);`;
+const POLL = `document.addEventListener('input',e=>{const f=e.target.closest('form[method=post]');if(f)f.setAttribute('data-dirty','');});setInterval(async()=>{try{const r=await fetch(location.href,{cache:'no-store'});if(!r.ok)return;const doc=new DOMParser().parseFromString(await r.text(),'text/html');window.fabNotify?.(doc);const oc=document.querySelector('nav a[href="/"]'),nc=doc.querySelector('nav a[href="/"]');if(oc&&nc&&oc.innerHTML!==nc.innerHTML)oc.innerHTML=nc.innerHTML;if(document.querySelector('form[data-dirty]')||document.hidden||document.activeElement?.matches('input:not([data-sel]),select,textarea')||window.getSelection()?.toString()||document.querySelector('details[open]'))return;const old=document.querySelector('main'),next=doc.querySelector('main');if(next)window.fabPrepare?.(next);if(old&&next&&old.innerHTML!==next.innerHTML){old.replaceWith(next);}}catch{}},2000);`;
 const READ_ASSETS = new Map([
   ['/automation-editor.js', { body: AUTOMATION_EDITOR_JS, type: 'text/javascript; charset=utf-8' }],
   ['/metrics.css', { body: METRICS_STYLE, type: 'text/css; charset=utf-8' }],
@@ -106,8 +106,10 @@ function page(store: Store, stateDir: string, url: URL, csrf?: string): { title:
     const counts = new Map<string, number>();
     for (const a of inbox) { const status = a.reviewStatus === 'awaiting' ? 'awaiting' : a.status; counts.set(status, (counts.get(status) ?? 0) + 1); }
     const slugs = new Map(store.listWorkstreams().map(w => [w.id, w.slug]));
-    const items = inbox.map(a => ({ a, title: store.getChange(a.changeId).title, slug: slugs.get(a.workstreamId) ?? '' }));
-    return { title: 'Bandeja', body: `<p class="intro">Lo que necesita tu atención en la fábrica.</p><div class="counts">${counts.size ? [...counts].map(([s,n]) => `<span>${badge(s)} <strong>${n}</strong></span>`).join('') : '<span>0 pendientes de atención</span>'}</div>${inboxView(ui, items, url.searchParams.get('q') ?? '')}<p>Para decidir, abre el detalle de la activity; la escritura requiere fab web --write y el enlace de acceso de la terminal.</p>` };
+    const byChange = new Map<string, { title: string; progress: string }>();
+    for (const a of inbox) if (!byChange.has(a.changeId)) byChange.set(a.changeId, { title: store.getChange(a.changeId).title, progress: progressOf(store.listActivities({ changeId: a.changeId })) });
+    const items = inbox.map(a => ({ a, ...byChange.get(a.changeId)!, slug: slugs.get(a.workstreamId) ?? '' }));
+    return { title: 'Bandeja', body: `<p class="intro">Lo que necesita tu atención en la fábrica.</p>${csrf ? signalForm(store.listWorkstreams(), escape, csrf) : ''}<div class="counts">${counts.size ? [...counts].map(([s,n]) => `<span>${badge(s)} <strong>${n}</strong></span>`).join('') : '<span>0 pendientes de atención</span>'}</div>${inboxView(ui, items, url.searchParams.get('q') ?? '')}<p>Para decidir, abre el detalle de la activity; la escritura requiere fab web --write y el enlace de acceso de la terminal.</p>` };
   }
   if (url.pathname === '/signals') return signalsView(store, escape, csrf);
   if (url.pathname === '/automations') return automationsView(store, escape, csrf, ws);
@@ -136,7 +138,7 @@ function page(store: Store, stateDir: string, url: URL, csrf?: string): { title:
     const attachmentWait = notes.some(note => note.attachment && !note.deliveredAt)
       ? (store.noteRunnerIsRemote(c.id) ? 'El runner asignado es remoto.' : store.noteAttachmentWait(id))
       : undefined;
-    return { title: c.title, body: `<p><a href="/changes?ws=${enc(store.getWorkstream(c.workstreamId).slug)}">Volver a changes</a></p><div class="summary">${badge(c.status)}<span>Coste total: <strong>${money(cost)}</strong></span><span>Rama: ${escape(c.branch ?? 'No asignada')}</span><span>PR: ${changePrLink(store, id)}</span>${copyButton(ui, c.id)}</div>${linksBlock(ui, { source: store.changeLinks(c.id).source })}<p class="description">${escape(c.description)}</p>${actionForms(store, url, csrf)}<h2>Activities</h2>${tree(activities, store.getWorkstream(c.workstreamId).slug)}${changeTurnSections(store.db, id, ui, activities, events)}${notesSection(notes, c.status, ui, attachmentWait)}<h2>Timeline</h2>${omitted ? `<p class="notice">Se omiten ${omitted} eventos anteriores.</p>` : ''}${events.length ? `<ol class="timeline">${events.map(e => `<li><time>${escape(e.created_at)}</time><div><strong>${escape(e.severity)}</strong> · ${escape(e.actor ?? 'fab')}<p>${escape(e.message)}</p></div></li>`).join('')}</ol>` : empty('No hay eventos para este change.')}` };
+    return { title: c.title, body: `<p><a href="/changes?ws=${enc(store.getWorkstream(c.workstreamId).slug)}">Volver a changes</a></p><div class="summary">${badge(c.status)}<span>Coste total: <strong>${money(cost)}</strong></span><span>Progreso: <strong>${escape(progressOf(activities))}</strong></span><span>Rama: ${escape(c.branch ?? 'No asignada')}</span><span>PR: ${changePrLink(store, id)}</span>${copyButton(ui, c.id)}</div>${linksBlock(ui, { source: store.changeLinks(c.id).source })}<p class="description">${escape(c.description)}</p>${actionForms(store, url, csrf)}<h2>Activities</h2>${tree(activities, store.getWorkstream(c.workstreamId).slug)}${changeTurnSections(store.db, id, ui, activities, events)}${notesSection(notes, c.status, ui, attachmentWait)}<h2>Timeline</h2>${omitted ? `<p class="notice">Se omiten ${omitted} eventos anteriores.</p>` : ''}${events.length ? `<ol class="timeline">${events.map(e => `<li><time>${escape(e.created_at)}</time><div><strong>${escape(e.severity)}</strong> · ${escape(e.actor ?? 'fab')}<p>${escape(e.message)}</p></div></li>`).join('')}</ol>` : empty('No hay eventos para este change.')}` };
   }
   const a = store.getActivity(id);
   const c = store.getChange(a.changeId);

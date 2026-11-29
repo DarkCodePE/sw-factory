@@ -97,7 +97,14 @@ export function linksBlock(ui: Ui, links: ChangeLinks): string {
   return items.length ? `<p class="links">${items.join(' · ')}</p>` : '';
 }
 
-export function inboxView(ui: Ui, items: { a: Activity; title: string; slug: string }[], q: string): string {
+/** T120: completadas/total de las activities de un change (las canceladas no cuentan) y la que está en curso. */
+export function progressOf(acts: Pick<Activity, 'status' | 'kind' | 'validator'>[]): string {
+  const live = acts.filter(a => a.status !== 'canceled');
+  const cur = live.find(a => a.status === 'in_progress');
+  return `${live.filter(a => a.status === 'completed').length}/${live.length}${cur ? ` · en curso: ${cur.validator ?? cur.kind}` : ''}`;
+}
+
+export function inboxView(ui: Ui, items: { a: Activity; title: string; slug: string; progress?: string }[], q: string): string {
   const { escape: e } = ui;
   const needle = q.toLocaleLowerCase();
   const shown = items.filter(i => `${i.title} ${i.a.validator ?? i.a.kind} ${i.slug}`.toLocaleLowerCase().includes(needle));
@@ -108,7 +115,7 @@ export function inboxView(ui: Ui, items: { a: Activity; title: string; slug: str
   const search = `<form action="/" method="get" class="filters"><label class="search">Buscar en la bandeja<input name="q" type="search" value="${e(q)}" placeholder="Título, validador o workstream"></label><button>Buscar</button></form>`;
   if (!shown.length) return `${search}<p class="empty">${items.length ? 'Nada coincide con la búsqueda.' : 'La bandeja está al día. Puedes consultar los changes y su evidencia.'}</p>`;
   const bulk = '<div class="bulk"><button type="button" data-sel-all>Seleccionar todo</button> <button type="button" data-seen-sel="1">Marcar los seleccionados como vistos</button> <button type="button" data-seen-sel="0">Quitar «visto» a los seleccionados</button></div>';
-  return `${search}${bulk}${[...days].map(([day, list]) => `<section class="day"><h2><time>${e(day)}</time></h2><ul class="inbox">${list.map(({ a, title, slug }) => `<li data-seen-id="${e(a.id)}"><input type="checkbox" data-sel="${e(a.id)}" aria-label="Seleccionar ${e(title)}"> <a href="/activities/${enc(a.id)}">${e(title)}</a><div>${e(a.validator ?? a.kind)} · ${e(slug)} ${ui.badge(a.reviewStatus === 'awaiting' ? 'awaiting' : a.status)} <button type="button" data-seen aria-pressed="false">Marcar como visto</button></div></li>`).join('')}</ul></section>`).join('')}`;
+  return `${search}${bulk}${[...days].map(([day, list]) => `<section class="day"><h2><time>${e(day)}</time></h2><ul class="inbox">${list.map(({ a, title, slug, progress }) => `<li data-seen-id="${e(a.id)}"><input type="checkbox" data-sel="${e(a.id)}" aria-label="Seleccionar ${e(title)}"> <a href="/activities/${enc(a.id)}">${e(title)}</a><div>${e(a.validator ?? a.kind)} · ${e(slug)}${progress ? ` · <span class="progress">${e(progress)}</span>` : ''} ${ui.badge(a.reviewStatus === 'awaiting' ? 'awaiting' : a.status)} <button type="button" data-seen aria-pressed="false">Marcar como visto</button></div></li>`).join('')}</ul></section>`).join('')}`;
 }
 
 // «Visto» vive solo en el navegador (localStorage): no cambia el dominio. El sondeo llama a fabPrepare sobre el <main> recibido antes de compararlo, para que una marca local no cuente como cambio y no se pierda el foco.
