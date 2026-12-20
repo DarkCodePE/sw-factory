@@ -65,6 +65,13 @@ export function writeManifest(store: Store, changeId: string, stateDir = store.s
   const previous = existsSync(join(dir, 'run.json')) ? JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')) : {};
   const branch = c.branch ?? branchFor(c.id);
   const head = gitEvidence(ws.repo, 'rev-parse', '--verify', branch) ?? previous.head ?? null;
+  // Líneas añadidas y borradas de base..head, para el coste por tamaño de PR. Van en su propio fichero (run.json puede pasar del tope de lectura). Sin git o commit no se reescribe y queda el valor anterior.
+  const linesPath = join(dir, 'diff-lines.json');
+  const numstat = c.baseSha && head ? gitEvidence(ws.repo, 'diff', '--numstat', c.baseSha, head) : null;
+  const diffLines = numstat === null ? null : numstat.split('\n').filter(Boolean).reduce((t, l) => {
+    const [a, d] = l.split('\t'); return { added: t.added + (Number(a) || 0), removed: t.removed + (Number(d) || 0) };
+  }, { added: 0, removed: 0 });
+  if (diffLines) atomicEvidence(linesPath, JSON.stringify(diffLines) + '\n');
   const activities = store.listActivities({ changeId }).map(a => {
     const path = activityLog(stateDir, changeId, a.id);
     if (!existsSync(path)) atomicEvidence(path, a.result ?? a.error ?? '');

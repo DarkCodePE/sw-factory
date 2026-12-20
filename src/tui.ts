@@ -3,6 +3,7 @@
 // reads the store and records human decisions.
 import type { Activity, Change, Store } from './store.ts';
 import { chatMain } from './chat.ts';
+import { changeSpendMicro } from './metrics.ts';
 import { AdmissionDb, hasAdmission } from './admission/db.ts';
 import { resetSessionCap } from './admission/sessions.ts';
 
@@ -109,8 +110,10 @@ function listBody(store: Store, workstream: string, rows: Row[], state: TuiState
 }
 
 function detailLines(store: Store, row: Row): string[] {
+  const cost = changeSpendMicro(store, row.change.id);
   const out = [
     `${c.bold}${row.change.title}${c.reset}  [${row.change.status}] rama=${row.change.branch ?? '-'}`,
+    `coste: ${cost === null ? 'No medido' : `${(cost / 1_000_000).toFixed(4)} USD`}`,
     '',
     ...row.change.description.split('\n'),
     '',

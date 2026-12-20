@@ -28,7 +28,7 @@ function stepFromBlock(value: unknown, title: string): Step | null | undefined {
   }
 }
 
-function transcriptSteps(frames: ClaudeFrame[]): { steps: Step[]; incomplete: boolean } {
+export function transcriptSteps(frames: ClaudeFrame[]): { steps: Step[]; incomplete: boolean } {
   const steps: Step[] = [];
   let incomplete = false;
   for (const frame of frames) {

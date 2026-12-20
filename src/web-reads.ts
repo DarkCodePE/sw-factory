@@ -3,7 +3,9 @@
  * benchmarks y experimentos. Solo leen (nunca crean esquema) y redactan el texto libre; las comparten `/api/v1` y la CLI remota (`ops/read`).
  */
 import { StoreError, type Store } from './store.ts';
-import { redact } from './evidence.ts';
+import { evidencePath, readEvidence, redact } from './evidence.ts';
+import { summarizeSpending, type SpendAttempt } from './metrics.ts';
+import { transcriptSteps } from './web-transcript.ts';
 import { benchmarkSummary } from './bench.ts';
 import { reportExperiment } from './improve.ts';
 import { listCandidates } from './improve-auto.ts';
@@ -51,4 +53,38 @@ export function extraRoute(store: Store, url: URL, path: string): unknown {
     return { report: redact(reportExperiment(store.db, idOf(m[1]!))) };
   }
   return undefined;
+}
+
+/** Lecturas por change/activity de `/api/v1` (T122). Mismas reglas: solo leen, redactan y no dan rutas de escritura. */
+export function changeReads(store: Store, url: URL, path: string): unknown {
+  if (path === '/scores') return extraRoute(store, url, path);
+  if (path === '/questions') {
+    // `ws` se valida antes de mirar la tabla: el mismo error da la misma respuesta con o sin admisión.
+    const ws = url.searchParams.get('ws') ? store.getWorkstream(need(url, 'ws')).id : null;
+    // adm_questions solo existe con admisión: sin la tabla no hay preguntas, y esta ruta no la crea.
+    if (!hasTable(store, 'adm_questions')) return [];
+    return store.db.query(`SELECT q.id, q.change_id AS changeId, q.activity_id AS activityId, q.text, q.asked_at AS askedAt FROM adm_questions q
+      ${ws ? 'JOIN changes c ON c.id = q.change_id WHERE c.workstream_id = ? AND' : 'WHERE'} q.status = 'open' ORDER BY q.asked_at, q.id`)
+      .all(...(ws ? [ws] : [])).map(r => { const { text, ...q } = r as { text: string }; return { ...q, question: rd(text) }; });
+  }
+  const m = /^\/(changes|activities)\/([^/]+)\/(events|transcript|cost)$/.exec(path);
+  if (!m || (m[1] === 'activities') !== (m[3] === 'transcript')) return undefined;
+  const id = idOf(m[2]!);
+  if (m[3] === 'events') {
+    const c = store.getChange(id);
+    return store.listEvents(c.workstreamId, 200, c.id).map(e => ({ at: e.created_at, severity: e.severity, actor: e.actor ?? null, message: rd(String(e.message)) }));
+  }
+  if (m[3] === 'cost') {
+    const c = store.getChange(id);
+    // Rol atribuido al intento; sin atribución (filas anteriores) queda en «sin rol». Sin intentos todo es null: no medido, nunca 0.
+    const attempts = store.listCostAttempts([c.id]).map((a): SpendAttempt => ({ ...a, inferenceMicroUsd: a.inferenceBasis === 'runner_declared' ? null : a.inferenceMicroUsd }));
+    const roles = [...new Set(attempts.map(a => a.worker ?? null))].sort().map(role => ({ role, ...summarizeSpending(attempts.filter(a => (a.worker ?? null) === role)) }));
+    return { changeId: c.id, roles, ...summarizeSpending(attempts) };
+  }
+  const a = store.getActivity(id);
+  let log = null;
+  try { log = store.stateDir ? readEvidence(store.stateDir, evidencePath(a.changeId, `${a.id}.log`)) : null; } catch { /* ruta insegura o ilegible: sin transcript */ }
+  const { steps, incomplete } = transcriptSteps(log?.claudeFrames ?? []);
+  return { activityId: a.id, available: steps.length > 0, incomplete: !!log?.claudeIncomplete || incomplete,
+    steps: steps.map(s => ({ kind: s.kind, title: rd(s.title), text: rd(s.text) })) };
 }
